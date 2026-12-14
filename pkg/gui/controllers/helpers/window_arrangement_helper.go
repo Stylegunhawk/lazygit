@@ -83,6 +83,9 @@ type WindowArrangementArgs struct {
 	// The sizes of the side panels that the user set, for each layout (see
 	// config.AppState.SidePanelSizes)
 	SidePanelSizes map[config.SidePanelLayout][]config.SidePanelSize
+	// The heights of the side panels that the user set, for each layout (see
+	// config.AppState.SidePanelHeights)
+	SidePanelHeights map[config.SidePanelLayout]map[string]int
 }
 
 func (self *WindowArrangementHelper) GetWindowDimensions(informationStr string, appStatus string) map[string]boxlayout.Dimensions {
@@ -98,6 +101,11 @@ type SidePanelArrangement struct {
 	SidePanelsAbove bool
 	// The size of the screen that config.SidePanelSize refers to
 	ScreenSize int
+	// The layout that config.AppState.SidePanelHeights uses for this
+	// arrangement, and whether the side panels are stacked such that the user
+	// can drag the boundaries between them; see sidePanelHeightsLayout
+	HeightsLayout    config.SidePanelLayout
+	HasHeightsLayout bool
 }
 
 // GetSidePanelArrangement returns how the side panels and the main view share
@@ -108,10 +116,13 @@ func (self *WindowArrangementHelper) GetSidePanelArrangement(informationStr stri
 	if !ok {
 		return SidePanelArrangement{}, false
 	}
+	heightsLayout, hasHeightsLayout := sidePanelHeightsLayout(args)
 	return SidePanelArrangement{
-		Layout:          layout,
-		SidePanelsAbove: shouldUsePortraitMode(args),
-		ScreenSize:      sidePanelScreenSize(args),
+		Layout:           layout,
+		SidePanelsAbove:  shouldUsePortraitMode(args),
+		ScreenSize:       sidePanelScreenSize(args),
+		HeightsLayout:    heightsLayout,
+		HasHeightsLayout: hasHeightsLayout,
 	}, true
 }
 
@@ -146,6 +157,7 @@ func (self *WindowArrangementHelper) windowArrangementArgs(informationStr string
 		InSearchPrompt:   repoState.InSearchPrompt(),
 		SearchPrefix:     searchPrefix,
 		SidePanelSizes:   self.c.State().GetSidePanelSizes(),
+		SidePanelHeights: self.c.State().GetSidePanelHeights(),
 	}
 }
 
@@ -289,6 +301,64 @@ func sidePanelLayout(args WindowArrangementArgs) (config.SidePanelLayout, bool) 
 		return config.SidePanelLayoutSplitMainPanel, true
 	}
 	return config.SidePanelLayoutNormal, true
+}
+
+// minHeightForNormalSidePanelLayout returns the height that the side section
+// needs for the side panels to share it by weight; below it, they are squashed.
+// The thresholds were originally tuned for the default five side panels. With
+// fewer panels there's less to fit, so we scale them down proportionally to keep
+// using the proportional layout at smaller heights rather than squashing
+// unnecessarily. We only ever scale down: making more panels squash sooner tends
+// to work against the reason people add panels.
+func minHeightForNormalSidePanelLayout(sidePanelCount int) int {
+	const defaultSidePanelCount = 5
+	return min(28, 28*sidePanelCount/defaultSidePanelCount)
+}
+
+// minHeightForSidePanelHeightsSetByUser returns the height that the side
+// section needs for the heights that the user set to apply: enough for the
+// frame of each panel.
+func minHeightForSidePanelHeightsSetByUser(sidePanelCount int) int {
+	return 2 * sidePanelCount
+}
+
+// sidePanelHeightsLayout returns the layout under which
+// config.AppState.SidePanelHeights stores the heights for the current
+// arrangement, or false if the side panels aren't stacked one above the other
+// (in half and full screen mode only one of them is visible).
+func sidePanelHeightsLayout(args WindowArrangementArgs) (config.SidePanelLayout, bool) {
+	if args.ScreenMode != types.SCREEN_NORMAL {
+		return "", false
+	}
+	if shouldUsePortraitMode(args) {
+		return config.SidePanelLayoutNormalPortrait, true
+	}
+	return config.SidePanelLayoutNormal, true
+}
+
+// sidePanelBoxesFromHeightsSetByUser returns boxes that give each side window
+// the share of the height that the user set by dragging the boundaries between
+// them, or false if the user hasn't set heights for the current layout and
+// side windows.
+func sidePanelBoxesFromHeightsSetByUser(args WindowArrangementArgs, windows []string) ([]*boxlayout.Box, bool) {
+	layout, ok := sidePanelHeightsLayout(args)
+	if !ok {
+		return nil, false
+	}
+	heights := args.SidePanelHeights[layout]
+	if len(heights) != len(windows) {
+		return nil, false
+	}
+
+	boxes := make([]*boxlayout.Box, 0, len(windows))
+	for _, window := range windows {
+		weight := heights[window]
+		if weight <= 0 {
+			return nil, false
+		}
+		boxes = append(boxes, &boxlayout.Box{Window: window, Weight: weight})
+	}
+	return boxes, true
 }
 
 // sidePanelScreenSize returns the size of the screen that config.SidePanelSize
@@ -519,13 +589,10 @@ func sidePanelChildren(args WindowArrangementArgs) func(width int, height int) [
 	return func(width int, height int) []*boxlayout.Box {
 		windows := sideWindowNames(args.UserConfig)
 
-		// These thresholds were originally tuned for the default five side panels.
-		// With fewer panels there's less to fit, so scale them down proportionally
-		// to keep using the proportional layout at smaller heights rather than
-		// squashing unnecessarily. We only ever scale down: making more panels
-		// squash sooner tends to work against the reason people add panels.
+		// The squashed threshold is scaled like the one in
+		// minHeightForNormalSidePanelLayout.
 		const defaultSidePanelCount = 5
-		minHeightForNormalLayout := min(28, 28*len(windows)/defaultSidePanelCount)
+		minHeightForNormalLayout := minHeightForNormalSidePanelLayout(len(windows))
 		minHeightForTallSquashedPanels := min(21, 21*len(windows)/defaultSidePanelCount)
 
 		boxForEachWindow := func(boxForWindow func(window string) *boxlayout.Box) []*boxlayout.Box {
@@ -552,7 +619,18 @@ func sidePanelChildren(args WindowArrangementArgs) func(width int, height int) [
 			}
 
 			return boxForEachWindow(fullHeightBox)
-		} else if height >= minHeightForNormalLayout {
+		}
+
+		// Heights that the user set by dragging take precedence over the sizing
+		// below, also when the screen is too low for the normal layout, as long
+		// as every panel can still show its frame.
+		if height >= minHeightForSidePanelHeightsSetByUser(len(windows)) {
+			if boxes, ok := sidePanelBoxesFromHeightsSetByUser(args, windows); ok {
+				return boxes
+			}
+		}
+
+		if height >= minHeightForNormalLayout {
 			if args.UserConfig.Gui.ShrinkSidePanelsToContent {
 				if boxes, ok := shrinkToContentSidePanelBoxes(args, windows, height); ok {
 					return boxes

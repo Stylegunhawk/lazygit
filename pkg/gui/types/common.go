@@ -485,6 +485,8 @@ type IStateAccessor interface {
 	SetShowExtrasWindow(bool)
 	GetSidePanelSizes() map[config.SidePanelLayout][]config.SidePanelSize
 	SetSidePanelSizes(map[config.SidePanelLayout][]config.SidePanelSize)
+	GetSidePanelHeights() map[config.SidePanelLayout]map[string]int
+	SetSidePanelHeights(map[config.SidePanelLayout]map[string]int)
 	GetRetainOriginalDir() bool
 	SetRetainOriginalDir(bool)
 	GetItemOperation(item HasUrn) ItemOperation

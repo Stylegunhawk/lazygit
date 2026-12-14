@@ -98,3 +98,17 @@ func ValidSidePanelSizes(
 	}
 	return result
 }
+
+// ValidSidePanelHeights drops the heights in the app state that can't be
+// right, e.g. because the state file was edited by hand.
+func ValidSidePanelHeights(
+	heightsByLayout map[config.SidePanelLayout]map[string]int,
+) map[config.SidePanelLayout]map[string]int {
+	result := map[config.SidePanelLayout]map[string]int{}
+	for layout, heights := range heightsByLayout {
+		if len(heights) > 0 && lo.EveryBy(lo.Values(heights), func(height int) bool { return height > 0 }) {
+			result[layout] = heights
+		}
+	}
+	return result
+}

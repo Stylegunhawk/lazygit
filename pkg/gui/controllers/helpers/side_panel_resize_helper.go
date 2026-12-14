@@ -43,6 +43,9 @@ type SidePanelResizeHelper struct {
 	// When the user last pressed the mouse button on the boundary without
 	// dragging it; zero if the press doesn't count towards a double click
 	lastClickTime time.Time
+
+	// The boundaries between the side panels, which the user can drag, too
+	stack sidePanelStackResize
 }
 
 type sidePanelBoundary struct {
@@ -67,6 +70,7 @@ func NewSidePanelResizeHelper(
 		windowHelper:       windowHelper,
 		confirmationHelper: confirmationHelper,
 		diffHelper:         diffHelper,
+		stack:              sidePanelStackResize{active: -1},
 	}
 }
 
@@ -84,8 +88,12 @@ func (self *sidePanelBoundary) contains(x, y int) bool {
 	return (across == self.pos || across == self.pos+1) && along >= self.start && along <= self.end
 }
 
-// IsActive returns true while the mouse hovers over the boundary or drags it.
+// IsActive returns true while the mouse hovers over a boundary or drags it.
 func (self *SidePanelResizeHelper) IsActive() bool {
+	return self.isMainBoundaryActive() || self.stack.isActive()
+}
+
+func (self *SidePanelResizeHelper) isMainBoundaryActive() bool {
 	return self.boundary != nil && (self.hovering || self.dragging)
 }
 
@@ -101,6 +109,7 @@ func (self *SidePanelResizeHelper) Layout(
 	if hasArrangement {
 		self.boundary = self.findBoundary(windowDimensions, arrangement)
 	}
+	self.findStackBoundaries(windowDimensions, arrangement, hasArrangement)
 	self.updateHovering()
 	self.highlightBoundary()
 	self.updatePointerShape()
@@ -126,6 +135,7 @@ func (self *SidePanelResizeHelper) updateHovering() {
 		self.boundary != nil &&
 		!self.confirmationHelper.IsPopupPanelFocused() &&
 		self.boundary.contains(self.pointerX, self.pointerY)
+	self.updateStackHovering()
 }
 
 // InterceptMouse handles the mouse events of gestures that start on the
@@ -133,11 +143,11 @@ func (self *SidePanelResizeHelper) updateHovering() {
 func (self *SidePanelResizeHelper) InterceptMouse(ev gocui.MouseEvent) bool {
 	switch {
 	case ev.Key == gocui.MouseLeft && ev.Mod == gocui.ModNone:
-		return self.onPress(ev)
+		return self.onPress(ev) || self.onStackPress(ev)
 	case ev.Key == gocui.MouseLeft && ev.Mod == gocui.ModMotion:
-		return self.onDrag(ev)
+		return self.onDrag(ev) || self.onStackDrag(ev)
 	case ev.Key == gocui.MouseRelease:
-		return self.onRelease(ev)
+		return self.onRelease(ev) || self.onStackRelease(ev)
 	}
 	return false
 }
@@ -339,7 +349,8 @@ func (self *SidePanelResizeHelper) highlightBoundary() {
 	for _, view := range self.c.GocuiGui().Views() {
 		view.EdgeHighlight = nil
 	}
-	if !self.IsActive() {
+	self.highlightStackBoundary()
+	if !self.isMainBoundaryActive() {
 		return
 	}
 
@@ -353,11 +364,13 @@ func (self *SidePanelResizeHelper) highlightBoundary() {
 
 func (self *SidePanelResizeHelper) updatePointerShape() {
 	shape := ""
-	if self.IsActive() {
+	if self.isMainBoundaryActive() {
 		shape = "ew-resize"
 		if self.boundary.arrangement.SidePanelsAbove {
 			shape = "ns-resize"
 		}
+	} else if self.stack.isActive() {
+		shape = "ns-resize"
 	}
 	self.c.GocuiGui().SetPointerShape(shape)
 }
@@ -368,18 +381,24 @@ func (self *SidePanelResizeHelper) updatePointerShape() {
 // no such corners for double or bold lines, so with these borders it only
 // changes the color of the edge.
 func (self *SidePanelResizeHelper) edgeHighlight(isSideView bool) *gocui.EdgeHighlight {
-	highlight := &gocui.EdgeHighlight{Color: theme.ActiveBorderColor}
 	above := self.boundary.arrangement.SidePanelsAbove
 	switch {
 	case !above && isSideView:
-		highlight.Edge = gocui.EdgeRight
+		return self.highlightForEdge(gocui.EdgeRight)
 	case !above:
-		highlight.Edge = gocui.EdgeLeft
+		return self.highlightForEdge(gocui.EdgeLeft)
 	case isSideView:
-		highlight.Edge = gocui.EdgeBottom
+		return self.highlightForEdge(gocui.EdgeBottom)
 	default:
-		highlight.Edge = gocui.EdgeTop
+		return self.highlightForEdge(gocui.EdgeTop)
 	}
+}
+
+// highlightForEdge returns the highlight for the given edge of a view that is
+// part of a boundary.
+func (self *SidePanelResizeHelper) highlightForEdge(edge gocui.FrameEdge) *gocui.EdgeHighlight {
+	highlight := &gocui.EdgeHighlight{Color: theme.ActiveBorderColor, Edge: edge}
+	horizontal := edge == gocui.EdgeTop || edge == gocui.EdgeBottom
 
 	switch self.c.UserConfig().Gui.Border {
 	case "single", "rounded":
@@ -396,7 +415,7 @@ func (self *SidePanelResizeHelper) edgeHighlight(isSideView bool) *gocui.EdgeHig
 	case "hidden":
 		// The frame is invisible, so draw just the edge
 		highlight.Rune = '┃'
-		if above {
+		if horizontal {
 			highlight.Rune = '━'
 		}
 		highlight.StartCorner, highlight.EndCorner = highlight.Rune, highlight.Rune

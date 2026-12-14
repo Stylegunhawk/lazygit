@@ -145,6 +145,10 @@ type Gui struct {
 	// config.AppState.SidePanelSizes)
 	SidePanelSizes map[config.SidePanelLayout][]config.SidePanelSize
 
+	// The heights of the side panels that the user set, for each layout (see
+	// config.AppState.SidePanelHeights)
+	SidePanelHeights map[config.SidePanelLayout]map[string]int
+
 	PopupHandler types.IPopupHandler
 
 	// Bumped every time we switch to a different repository (in resetState).
@@ -225,6 +229,14 @@ func (self *StateAccessor) GetSidePanelSizes() map[config.SidePanelLayout][]conf
 
 func (self *StateAccessor) SetSidePanelSizes(value map[config.SidePanelLayout][]config.SidePanelSize) {
 	self.gui.SidePanelSizes = value
+}
+
+func (self *StateAccessor) GetSidePanelHeights() map[config.SidePanelLayout]map[string]int {
+	return self.gui.SidePanelHeights
+}
+
+func (self *StateAccessor) SetSidePanelHeights(value map[config.SidePanelLayout]map[string]int) {
+	self.gui.SidePanelHeights = value
 }
 
 func (self *StateAccessor) GetRetainOriginalDir() bool {
@@ -944,7 +956,9 @@ func NewGui(
 }
 
 func (gui *Gui) loadSidePanelSizes() {
-	gui.SidePanelSizes = helpers.ValidSidePanelSizes(gui.c.ReadAppState().SidePanelSizes)
+	appState := gui.c.ReadAppState()
+	gui.SidePanelSizes = helpers.ValidSidePanelSizes(appState.SidePanelSizes)
+	gui.SidePanelHeights = helpers.ValidSidePanelHeights(appState.SidePanelHeights)
 }
 
 var RuneReplacements = map[rune]string{

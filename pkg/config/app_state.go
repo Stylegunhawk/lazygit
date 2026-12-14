@@ -251,6 +251,13 @@ type AppState struct {
 	// between them and the main view, for each layout
 	SidePanelSizes map[SidePanelLayout][]SidePanelSize
 
+	// The heights of the side panels that the user set by dragging the
+	// boundaries between them, for each layout: the weight of each side window,
+	// by window name. Only SidePanelLayoutNormal and
+	// SidePanelLayoutNormalPortrait are used; the split main panel layout
+	// shares the heights of the normal one.
+	SidePanelHeights map[SidePanelLayout]map[string]int
+
 	// The git directories of the repositories for which the user doesn't want
 	// lazygit to offer writing a commit-graph
 	DontOfferCommitGraph []string
